@@ -1,0 +1,169 @@
+@font-face {
+  font-family: "Pixelcastle";
+  src: url("./assets/pixelcastle.woff2") format("woff2");
+  font-display: swap;
+  font-style: normal;
+  font-weight: 400;
+}
+
+:root {
+  --color-canvas: #000000;
+  --color-land: #eee8e2;
+  --color-ocean: #547080;
+  --color-instruction: #e3dede;
+  --color-badge: #ffffff;
+  --color-badge-ink: #111111;
+  --color-focus: #ffffff;
+  --shadow-badge-near: rgba(0, 0, 0, 0.17);
+  --shadow-badge-far: rgba(0, 0, 0, 0.14);
+  --motion-micro: 120ms;
+  --instruction-top: 9px;
+  --instruction-left: 10px;
+  --instruction-size: 28px;
+  --instruction-weight: 400;
+  --instruction-leading: 1.2;
+  --badge-inset: 20px;
+  --badge-width: 139px;
+  --badge-height: 38px;
+  --badge-gap: 8px;
+  --badge-padding-start: 10px;
+  --badge-padding-end: 12px;
+  --badge-radius: 11px;
+  --badge-font-size: 12px;
+  --badge-font-weight: 600;
+  --badge-leading: 1;
+  --badge-shadow-near: 0 1px 2px var(--shadow-badge-near);
+  --badge-shadow-far: 0 2px 6px var(--shadow-badge-far);
+  --badge-mark-width: 12px;
+  --badge-mark-height: 16px;
+  --badge-hover-opacity: 0.92;
+  --badge-active-scale: 0.97;
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 3px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--color-canvas);
+}
+
+body {
+  font-family: Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.particle-experience {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--color-canvas);
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+.particle-experience:focus-visible {
+  box-shadow: inset 0 0 0 var(--focus-ring-width) var(--color-focus);
+}
+
+.instruction {
+  position: absolute;
+  z-index: 2;
+  top: var(--instruction-top);
+  left: var(--instruction-left);
+  margin: 0;
+  color: var(--color-instruction);
+  font-family: "Pixelcastle", sans-serif;
+  font-size: var(--instruction-size);
+  font-weight: var(--instruction-weight);
+  line-height: var(--instruction-leading);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.sphere-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.particle-buffer {
+  display: none;
+}
+
+.interaction-layer {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  cursor: grab;
+}
+
+.particle-experience.is-dragging .interaction-layer {
+  cursor: grabbing;
+}
+
+.framer-badge {
+  position: fixed;
+  z-index: 3;
+  right: var(--badge-inset);
+  bottom: var(--badge-inset);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--badge-gap);
+  width: var(--badge-width);
+  min-height: var(--badge-height);
+  padding: 0 var(--badge-padding-end) 0 var(--badge-padding-start);
+  border-radius: var(--badge-radius);
+  color: var(--color-badge-ink);
+  background: var(--color-badge);
+  box-shadow:
+    var(--badge-shadow-near),
+    var(--badge-shadow-far);
+  font-size: var(--badge-font-size);
+  font-weight: var(--badge-font-weight);
+  line-height: var(--badge-leading);
+  text-decoration: none;
+  transition:
+    opacity var(--motion-micro) ease-out,
+    transform var(--motion-micro) ease-out;
+}
+
+.framer-badge:hover {
+  opacity: var(--badge-hover-opacity);
+}
+
+.framer-badge:active {
+  transform: scale(var(--badge-active-scale));
+}
+
+.framer-badge:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-focus);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.framer-mark {
+  width: var(--badge-mark-width);
+  height: var(--badge-mark-height);
+  fill: currentColor;
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .framer-badge {
+    transition: none;
+  }
+}

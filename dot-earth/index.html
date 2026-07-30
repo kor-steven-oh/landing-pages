@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="An interactive dotted 3D Earth. Scroll, drag, or use the keyboard to explore it.">
+    <meta name="theme-color" content="#000000">
+    <title>Dotted 3D Earth</title>
+    <link rel="preload" href="./assets/pixelcastle.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="./styles.css">
+    <script src="./assets/land-110m.js" defer></script>
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <main
+      id="particle-experience"
+      class="particle-experience"
+      role="application"
+      aria-label="Interactive dotted 3D Earth. Drag or use the arrow keys to rotate. Scroll or use plus and minus to zoom. Double-click or press zero to reset."
+      tabindex="0"
+    >
+      <p class="instruction" aria-hidden="true">Scroll &amp; Drag</p>
+      <canvas id="sphere-canvas" class="sphere-canvas" aria-hidden="true"></canvas>
+      <canvas id="particle-buffer" class="particle-buffer" aria-hidden="true"></canvas>
+      <div class="interaction-layer" aria-hidden="true"></div>
+
+      <a
+        class="framer-badge"
+        href="https://www.framer.com/"
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Made in Framer"
+      >
+        <svg class="framer-mark" viewBox="0 0 12 16" aria-hidden="true">
+          <path d="M1 1h10v5H6l5 5H6v4L1 10V1Z"/>
+        </svg>
+        <span>Made in Framer</span>
+      </a>
+    </main>
+  </body>
+</html>
