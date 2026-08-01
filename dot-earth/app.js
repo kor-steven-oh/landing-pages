@@ -1,9 +1,18 @@
 (() => {
   "use strict";
 
-  const PARTICLE_COUNT = 8_000;
+  const BASE_PARTICLE_COUNT = 64_000;
+  const POOL_PARTICLE_COUNT = 250_000;
+  // Point-in-polygon for the whole pool costs ~0.5s, so the mask is built on demand,
+  // MASK_CHUNK points per frame, only as far as the current zoom actually needs.
+  const MASK_CHUNK = 6_000;
+  const LOD_FADE_RATIO = 0.2;
+  // Dots alone cannot hold density when zoomed: the sphere's screen area grows far
+  // faster than the point budget can, so the dots grow with the zoom as well.
+  const ZOOM_SIZE_POWER = 1.2;
+  const LONGITUDE_SHIFTS = [0, 360, -360];
   const SPHERE_RADIUS = 1.5;
-  const PARTICLE_SIZE = 0.035;
+  const PARTICLE_SIZE = 0.016;
   const ROTATION_SPEED = 0.1;
   const DRAG_SENSITIVITY = 0.01;
   const INITIAL_YAW = 1.92;
@@ -27,6 +36,13 @@
   const OCEAN_POINT_SCALE = 0.65;
   const SOUTHERN_POLAR_START = -55;
   const SOUTHERN_POLAR_END = -65;
+  // ponytail: bbox instead of a country polygon — 110m land data has no borders anyway
+  const KOREA_BOUNDS = { west: 125.9, east: 129.8, south: 33.0, north: 38.65 };
+  const KOREA_COLOR = { r: 255, g: 92, b: 92 };
+  // ponytail: uniform density leaves only ~4 dots over Korea — scale them up so they read
+  const KOREA_POINT_SCALE = 2.2;
+  const KOREA_BLINK_SPEED = 2.4;
+  const KOREA_BLINK_FLOOR = 0.25;
   const SHADE_BUCKET_COUNT = 3;
   const ALPHA_BUCKET_COUNT = 10;
   const PROJECTION_MULTIPLIER = 0.8;
@@ -47,6 +63,8 @@
   const oceanColorToken = rootStyle.getPropertyValue("--color-ocean").trim();
   const landColor = parseHexColor(landColorToken);
   const oceanColor = parseHexColor(oceanColorToken);
+  const materialColors = [oceanColor, landColor, KOREA_COLOR];
+  const MATERIAL_COUNT = materialColors.length;
 
   if (!root || !context || !particleContext) {
     return;
@@ -59,11 +77,14 @@
   }
 
   const landPolygons = prepareLandPolygons(landGeometry);
-  const sphere = createSpherePoints(PARTICLE_COUNT, SPHERE_RADIUS);
+  const sphere = createSpherePoints(POOL_PARTICLE_COUNT, SPHERE_RADIUS);
   const points = sphere.positions;
-  const landMask = createLandMask(sphere.geoCoordinates, landPolygons);
-  const shadeBuckets = createParticleShades(PARTICLE_COUNT);
+  const geoCoordinates = sphere.geoCoordinates;
+  const landMask = new Uint8Array(POOL_PARTICLE_COUNT);
+  const koreaMask = new Uint8Array(POOL_PARTICLE_COUNT);
+  const shadeBuckets = createParticleShades(POOL_PARTICLE_COUNT);
   const viewport = { width: 1, height: 1, dpr: 1 };
+  let maskedCount = 0;
   const state = {
     yaw: INITIAL_YAW,
     pitch: INITIAL_PITCH,
@@ -103,17 +124,77 @@
     };
   }
 
+  // A ring crossing the antimeridian (Fiji, Antarctica, Eurasia's Chukotka tip) arrives
+  // with a 360-degree jump in its longitudes. Left as-is it becomes a globe-wide strip in
+  // flat lon/lat space and the even-odd test then calls every longitude at that latitude
+  // "land" — a false ring of land dots. Unwrapping keeps each ring continuous past +-180,
+  // and pointOnLand tests the shifted longitudes so both sides of the seam still hit.
+  function unwrapRing(ring) {
+    let offset = 0;
+
+    return ring.map((point, index) => {
+      if (index > 0) {
+        const step = point[0] - ring[index - 1][0];
+
+        if (step > 180) {
+          offset -= 360;
+        } else if (step < -180) {
+          offset += 360;
+        }
+      }
+
+      return [point[0] + offset, point[1]];
+    });
+  }
+
+  function shiftRing(ring, amount) {
+    return amount === 0 ? ring : ring.map((point) => [point[0] + amount, point[1]]);
+  }
+
+  function ringCenterLongitude(ring) {
+    let minimum = Infinity;
+    let maximum = -Infinity;
+
+    for (const point of ring) {
+      minimum = Math.min(minimum, point[0]);
+      maximum = Math.max(maximum, point[0]);
+    }
+
+    return (minimum + maximum) / 2;
+  }
+
+  // Holes have to end up in the same 360-degree frame as the outer ring they punch
+  // through, or an unwrapped outer ring silently loses them (the Caspian Sea).
+  function unwrapPolygonRings(rings) {
+    const outer = unwrapRing(rings[0]);
+    const outerCenter = ringCenterLongitude(outer);
+    const recenter = -360 * Math.round(outerCenter / 360);
+    const framedCenter = outerCenter + recenter;
+
+    return [
+      shiftRing(outer, recenter),
+      ...rings.slice(1).map((hole) => {
+        const unwrapped = unwrapRing(hole);
+        const offset =
+          -360 * Math.round((ringCenterLongitude(unwrapped) - framedCenter) / 360);
+
+        return shiftRing(unwrapped, offset);
+      }),
+    ];
+  }
+
   function prepareLandPolygons(geometry) {
     const polygons =
       geometry.type === "MultiPolygon" ? geometry.coordinates : [geometry.coordinates];
 
     return polygons.map((rings) => {
-      const outer = rings[0];
+      const framed = unwrapPolygonRings(rings);
+      const outer = framed[0];
       const longitudes = outer.map((point) => point[0]);
       const latitudes = outer.map((point) => point[1]);
 
       return {
-        rings,
+        rings: framed,
         minimumLongitude: Math.min(...longitudes),
         maximumLongitude: Math.max(...longitudes),
         minimumLatitude: Math.min(...latitudes),
@@ -146,45 +227,59 @@
   function pointOnLand(longitude, latitude, polygons) {
     for (const polygon of polygons) {
       if (
-        longitude < polygon.minimumLongitude ||
-        longitude > polygon.maximumLongitude ||
         latitude < polygon.minimumLatitude ||
         latitude > polygon.maximumLatitude
       ) {
         continue;
       }
 
-      if (!pointInRing(longitude, latitude, polygon.rings[0])) {
-        continue;
-      }
+      for (const shift of LONGITUDE_SHIFTS) {
+        const shifted = longitude + shift;
 
-      const insideHole = polygon.rings
-        .slice(1)
-        .some((ring) => pointInRing(longitude, latitude, ring));
+        if (
+          shifted < polygon.minimumLongitude ||
+          shifted > polygon.maximumLongitude
+        ) {
+          continue;
+        }
 
-      if (!insideHole) {
-        return true;
+        if (!pointInRing(shifted, latitude, polygon.rings[0])) {
+          continue;
+        }
+
+        const insideHole = polygon.rings
+          .slice(1)
+          .some((ring) => pointInRing(shifted, latitude, ring));
+
+        if (!insideHole) {
+          return true;
+        }
       }
     }
 
     return false;
   }
 
-  function createLandMask(coordinates, polygons) {
-    const output = new Uint8Array(PARTICLE_COUNT);
+  function inKorea(longitude, latitude) {
+    return (
+      longitude >= KOREA_BOUNDS.west &&
+      longitude <= KOREA_BOUNDS.east &&
+      latitude >= KOREA_BOUNDS.south &&
+      latitude <= KOREA_BOUNDS.north
+    );
+  }
 
-    for (let index = 0; index < PARTICLE_COUNT; index += 1) {
-      const offset = index * 2;
-      output[index] = pointOnLand(
-        coordinates[offset],
-        coordinates[offset + 1],
-        polygons,
-      )
-        ? 1
-        : 0;
+  function buildMasks(target) {
+    const limit = Math.min(POOL_PARTICLE_COUNT, target);
+
+    for (; maskedCount < limit; maskedCount += 1) {
+      const offset = maskedCount * 2;
+      const longitude = geoCoordinates[offset];
+      const latitude = geoCoordinates[offset + 1];
+      const isLand = pointOnLand(longitude, latitude, landPolygons);
+      landMask[maskedCount] = isLand ? 1 : 0;
+      koreaMask[maskedCount] = isLand && inKorea(longitude, latitude) ? 1 : 0;
     }
-
-    return output;
   }
 
   function createSpherePoints(count, radius) {
@@ -276,14 +371,36 @@
     const sinPitch = Math.sin(state.pitch);
     const projectionScale =
       Math.min(viewport.width, viewport.height) * PROJECTION_MULTIPLIER;
-    const pointRadius = PARTICLE_SIZE * viewport.dpr * POINT_RADIUS_MULTIPLIER;
+    const pointRadius =
+      PARTICLE_SIZE *
+      viewport.dpr *
+      POINT_RADIUS_MULTIPLIER *
+      (INITIAL_ZOOM / state.zoom) ** ZOOM_SIZE_POWER;
     const paths = Array.from(
-      { length: 2 * SHADE_BUCKET_COUNT * ALPHA_BUCKET_COUNT },
+      { length: MATERIAL_COUNT * SHADE_BUCKET_COUNT * ALPHA_BUCKET_COUNT },
       () => new Path2D(),
     );
     const usedPaths = new Uint8Array(paths.length);
+    const koreaBlink =
+      KOREA_BLINK_FLOOR +
+      (1 - KOREA_BLINK_FLOOR) *
+        (0.5 + 0.5 * Math.sin((now / 1000) * KOREA_BLINK_SPEED));
 
-    for (let index = 0; index < PARTICLE_COUNT; index += 1) {
+    // Zooming in magnifies the sphere by INITIAL_ZOOM / zoom in each screen axis, so
+    // matching the original dot density needs the square of that many points.
+    const wantedCount = Math.min(
+      POOL_PARTICLE_COUNT,
+      Math.round(BASE_PARTICLE_COUNT * (INITIAL_ZOOM / state.zoom) ** 2),
+    );
+
+    if (maskedCount < wantedCount) {
+      buildMasks(Math.min(wantedCount, maskedCount + MASK_CHUNK));
+    }
+
+    const activeCount = Math.min(maskedCount, wantedCount);
+    const fadeStart = activeCount * (1 - LOD_FADE_RATIO);
+
+    for (let index = 0; index < activeCount; index += 1) {
       const offset = index * 3;
       const sourceX = points[offset];
       const sourceY = points[offset + 1];
@@ -306,7 +423,8 @@
         (DEPTH_SIZE_BASE +
           DEPTH_SIZE_RANGE / (DEPTH_SIZE_OFFSET + depth * DEPTH_SIZE_SCALE));
       const isLand = landMask[index] === 1;
-      const geographicLatitude = sphere.geoCoordinates[index * 2 + 1];
+      const isKorea = koreaMask[index] === 1;
+      const geographicLatitude = geoCoordinates[index * 2 + 1];
       const southernPolarFactor =
         geographicLatitude < SOUTHERN_POLAR_START
           ? clamp(
@@ -318,19 +436,26 @@
           : 1;
       const radius =
         depthRadius *
-        (isLand
-          ? LAND_POINT_SCALE * (0.55 + southernPolarFactor * 0.45)
-          : OCEAN_POINT_SCALE);
+        (isKorea
+          ? KOREA_POINT_SCALE
+          : isLand
+            ? LAND_POINT_SCALE * (0.55 + southernPolarFactor * 0.45)
+            : OCEAN_POINT_SCALE);
       const frontness = clamp(
         (-surfaceDepth / SPHERE_RADIUS + 1) / 2,
         0,
         1,
       );
-      const alpha = isLand
+      const baseAlpha = isLand
         ? (LAND_ALPHA_BASE + LAND_ALPHA_RANGE * frontness ** LAND_ALPHA_POWER) *
           southernPolarFactor
         : (OCEAN_ALPHA_BASE + OCEAN_ALPHA_RANGE * frontness ** OCEAN_ALPHA_POWER) *
           southernPolarFactor;
+      const lodFade =
+        index < fadeStart
+          ? 1
+          : clamp((activeCount - index) / (activeCount - fadeStart), 0, 1);
+      const alpha = (isKorea ? baseAlpha * koreaBlink : baseAlpha) * lodFade;
 
       if (
         screenX < -radius ||
@@ -347,7 +472,7 @@
         continue;
       }
 
-      const materialBucket = isLand ? 1 : 0;
+      const materialBucket = isKorea ? 2 : isLand ? 1 : 0;
       const pathIndex =
         (materialBucket * SHADE_BUCKET_COUNT + shadeBuckets[index]) *
           ALPHA_BUCKET_COUNT +
@@ -360,8 +485,8 @@
 
     const shadeStep = COLOR_VARIATION * 255;
 
-    for (let material = 0; material < 2; material += 1) {
-      const baseColor = material === 1 ? landColor : oceanColor;
+    for (let material = 0; material < MATERIAL_COUNT; material += 1) {
+      const baseColor = materialColors[material];
 
       for (let shade = 0; shade < SHADE_BUCKET_COUNT; shade += 1) {
         const shadeOffset = (shade - 1) * shadeStep;
@@ -418,7 +543,7 @@
     const deltaY = event.clientY - state.pointerY;
     state.pointerX = event.clientX;
     state.pointerY = event.clientY;
-    state.yaw += deltaX * DRAG_SENSITIVITY;
+    state.yaw -= deltaX * DRAG_SENSITIVITY;
     state.pitch = clamp(
       state.pitch + deltaY * DRAG_SENSITIVITY,
       -Math.PI / 2 + 0.01,
@@ -461,10 +586,10 @@
   root.addEventListener("keydown", (event) => {
     const keyActions = {
       ArrowLeft: () => {
-        state.yaw -= 0.12;
+        state.yaw += 0.12;
       },
       ArrowRight: () => {
-        state.yaw += 0.12;
+        state.yaw -= 0.12;
       },
       ArrowUp: () => {
         state.pitch = clamp(state.pitch - 0.12, -Math.PI / 2 + 0.01, Math.PI / 2 - 0.01);

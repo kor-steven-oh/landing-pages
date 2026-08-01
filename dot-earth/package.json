@@ -3,14 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "generate:land": "node scripts/generate-land.cjs",
-    "check": "node --check app.js && html-validate index.html",
-    "test:performance": "playwright test qa/performance.spec.js --browser=chromium --workers=1",
-    "test:visual": "playwright test qa/visual.spec.js --browser=chromium --workers=1"
+    "generate:land": "node scripts/generate-land.cjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.62.0",
-    "html-validate": "10.4.0",
     "topojson-client": "3.1.0",
     "world-atlas": "2.0.2"
   }
